@@ -8,11 +8,12 @@ FROM districts
 WHERE name = 'Kanpur Nagar' AND state_name = 'Uttar Pradesh'
 ON CONFLICT (district_id, name) DO NOTHING;
 
-INSERT INTO schools (block_id, udise_code, name, address, school_type)
+INSERT INTO schools (block_id, udise_code, name, address, school_type, verification_status)
 SELECT b.id, '99999999999',
        'DEMO DATA — Sample Government Primary School',
        'Demonstration record only; not a real school or address.',
-       'Government Primary'
+       'Government Primary',
+       'UNVERIFIED'
 FROM blocks b
 JOIN districts d ON d.id = b.district_id
 WHERE b.name = 'DEMO DATA — Sample Block'

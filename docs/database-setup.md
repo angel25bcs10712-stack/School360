@@ -180,3 +180,25 @@ primary keys, foreign keys, and relationships in
 
 No PostgreSQL installation, service, or authentication configuration changes were
 needed. No installation issues remain.
+
+## Location-search migration
+
+The application now uses `V3__location_search.sql` to add nullable
+`schools.city`, a school-level `verification_status` (default `UNKNOWN`), and
+indexes for state, district, city, and school-name lookups. The migration does
+not remove or replace school records. The existing synthetic Kanpur demo record
+is marked `UNVERIFIED`; it has no city value, coordinates, or verified facility
+conditions.
+
+For an existing database, inspect it and apply only the V3 migration once:
+
+```powershell
+& "$pgBin\psql.exe" -X -1 -v ON_ERROR_STOP=1 -U postgres -h localhost -p 5432 -d school360 `
+    -f "$projectRoot\database\migrations\V3__location_search.sql"
+if ($LASTEXITCODE -ne 0) { throw 'V3 location-search migration failed; inspect the psql error.' }
+```
+
+Fresh Docker databases run V3 automatically before the demo seed. PostgreSQL's
+Docker entrypoint does not rerun initializer scripts when its persistent volume
+already exists, so apply V3 explicitly to an older volume before upgrading the
+app.

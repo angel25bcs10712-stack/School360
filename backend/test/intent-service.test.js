@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCategory, classifyIntent } from "../../frontend/intent-service.mjs";
+import {
+  classifyCategory,
+  classifyIntent,
+  extractSchoolSearchQuery,
+} from "../../frontend/intent-service.mjs";
 
 test("classifies the five supported intents in Hindi and English", () => {
   assert.equal(classifyIntent("मुझे कानपुर के सरकारी स्कूलों की जानकारी चाहिए"), "SEARCH_SCHOOL");
@@ -24,4 +28,23 @@ test("extracts issue categories and keeps availability questions informational",
   assert.equal(classifyCategory("The electrical power is broken"), "ELECTRICITY");
   assert.equal(classifyIntent("क्या पीने का पानी उपलब्ध है?"), "GET_INFRASTRUCTURE_INFO");
   assert.equal(classifyCategory("क्या पीने का पानी उपलब्ध है?"), "WATER");
+});
+
+test("extracts Hindi and English locations from school-search requests", () => {
+  const examples = [
+    ["Mujhe Uttar Pradesh ke government schools dikhao.", "uttar pradesh"],
+    ["Kanpur Nagar mein schools search karo.", "kanpur nagar"],
+    ["Lucknow ke government schools dikhao.", "lucknow"],
+    ["Show government schools in Kanpur.", "kanpur"],
+    ["Find schools in Bengaluru.", "bengaluru"],
+  ];
+  for (const [spoken, location] of examples) {
+    assert.equal(classifyIntent(spoken), "SEARCH_SCHOOL");
+    assert.equal(extractSchoolSearchQuery(spoken), location);
+  }
+});
+
+test("keeps an unsupported spoken location intact for an empty search result", () => {
+  const spoken = "Find schools in Bengaluru.";
+  assert.equal(extractSchoolSearchQuery(spoken), "bengaluru");
 });

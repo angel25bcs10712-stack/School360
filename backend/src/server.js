@@ -12,6 +12,7 @@ import {
   ISSUE_CATEGORIES,
   listReports,
   REPORT_STATUSES,
+  getSchoolLocations,
   searchSchools,
   updateReportStatus,
 } from "./school-service.js";
@@ -106,12 +107,42 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, { status: "ok" });
   }
   if (request.method === "GET" && path === "/api/schools") {
-    const schools = await searchSchools({
-      q: url.searchParams.get("q") ?? "",
-      district: url.searchParams.get("district") ?? "",
-      type: url.searchParams.get("type") ?? "",
+    const search = {};
+    for (const field of ["q", "state", "district", "city", "type"]) {
+      const value = url.searchParams.get(field) ?? "";
+      if (value.length > 150) throw new HttpError(400, `${field} must be 150 characters or fewer.`);
+      search[field] = value;
+    }
+    const page = Number(url.searchParams.get("page") ?? 1);
+    const pageSize = Number(url.searchParams.get("pageSize") ?? 20);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) {
+      throw new HttpError(400, "page must be a positive integer.");
+    }
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+      throw new HttpError(400, "pageSize must be between 1 and 100.");
+    }
+    return sendJson(response, 200, await searchSchools({ ...search, page, pageSize }));
+  }
+  if (request.method === "GET" && path === "/api/locations/states") {
+    const locations = await getSchoolLocations();
+    return sendJson(response, 200, { states: [...new Set(locations.map((item) => item.state_name))] });
+  }
+  if (request.method === "GET" && path === "/api/locations/districts") {
+    const state = url.searchParams.get("state") ?? "";
+    if (state.length > 150) throw new HttpError(400, "state must be 150 characters or fewer.");
+    const locations = await getSchoolLocations({ state });
+    return sendJson(response, 200, { districts: [...new Set(locations.map((item) => item.district_name))] });
+  }
+  if (request.method === "GET" && path === "/api/locations/cities") {
+    const state = url.searchParams.get("state") ?? "";
+    const district = url.searchParams.get("district") ?? "";
+    if (state.length > 150 || district.length > 150) {
+      throw new HttpError(400, "Location filters must be 150 characters or fewer.");
+    }
+    const locations = await getSchoolLocations({ state, district });
+    return sendJson(response, 200, {
+      cities: [...new Set(locations.map((item) => item.city).filter(Boolean))],
     });
-    return sendJson(response, 200, { schools });
   }
   const schoolMatch = path.match(/^\/api\/schools\/([^/]+)$/);
   if (request.method === "GET" && schoolMatch) {

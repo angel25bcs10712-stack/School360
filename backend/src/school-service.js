@@ -48,33 +48,92 @@ const categoryLabels = Object.freeze({
 
 const escapeLike = (value) => value.replace(/[\\%_]/g, "\\$&");
 
-export async function searchSchools({ q = "", district = "", type = "" } = {}) {
+export async function searchSchools({
+  q = "",
+  state = "",
+  district = "",
+  city = "",
+  type = "",
+  page = 1,
+  pageSize = 20,
+} = {}) {
+  const filters = [
+    "s.school_type ILIKE 'Government%'",
+    "($1 = '' OR s.name ILIKE $2 ESCAPE E'\\\\' OR COALESCE(s.address, '') ILIKE $2 ESCAPE E'\\\\' OR b.name ILIKE $2 ESCAPE E'\\\\' OR d.name ILIKE $2 ESCAPE E'\\\\' OR d.state_name ILIKE $2 ESCAPE E'\\\\' OR COALESCE(s.city, '') ILIKE $2 ESCAPE E'\\\\')",
+    "($3 = '' OR lower(d.state_name) = lower($3))",
+    "($4 = '' OR lower(d.name) = lower($4))",
+    "($5 = '' OR lower(COALESCE(s.city, '')) = lower($5))",
+    "($6 = '' OR s.school_type ILIKE $7 ESCAPE E'\\\\')",
+  ];
+  const values = [
+    q.trim(),
+    `%${escapeLike(q.trim())}%`,
+    state.trim(),
+    district.trim(),
+    city.trim(),
+    type.trim(),
+    `%${escapeLike(type.trim())}%`,
+  ];
+  const joins = `FROM schools s
+       JOIN blocks b ON b.id = s.block_id
+       JOIN districts d ON d.id = b.district_id
+      WHERE ${filters.join("\n        AND ")}`;
+  const [countResult, schoolResult] = await Promise.all([
+    pool.query(`SELECT count(*)::int AS total ${joins}`, values),
+    pool.query(
+      `SELECT s.id, s.name, s.address, s.city, s.school_type, s.udise_code,
+              s.verification_status, d.name AS district_name,
+              d.state_name, b.name AS block_name,
+              s.location IS NOT NULL AS has_location,
+              COALESCE((
+                SELECT json_agg(json_build_object(
+                  'name', f.name,
+                  'condition_status', sf.condition_status,
+                  'verification_status', sf.verification_status
+                ) ORDER BY f.name)
+                  FROM school_facilities sf
+                  JOIN facilities f ON f.id = sf.facility_id
+                 WHERE sf.school_id = s.id
+                   AND f.is_active
+                   AND (sf.condition_status <> 'UNKNOWN'
+                        OR sf.verification_status <> 'UNKNOWN')
+              ), '[]'::json) AS infrastructure
+         ${joins}
+        ORDER BY s.name, s.id
+        LIMIT $8 OFFSET $9`,
+      [...values, pageSize, (page - 1) * pageSize],
+    ),
+  ]);
+  return {
+    schools: schoolResult.rows,
+    pagination: {
+      page,
+      pageSize,
+      total: countResult.rows[0].total,
+      totalPages: Math.ceil(countResult.rows[0].total / pageSize),
+    },
+  };
+}
+
+export async function getSchoolLocations({ state = "", district = "" } = {}) {
   const result = await pool.query(
-    `SELECT s.id, s.name, s.address, s.school_type, s.udise_code,
-            d.name AS district_name, b.name AS block_name,
-            s.location IS NOT NULL AS has_location
+    `SELECT DISTINCT d.state_name, d.name AS district_name, s.city
        FROM schools s
        JOIN blocks b ON b.id = s.block_id
        JOIN districts d ON d.id = b.district_id
-      WHERE ($1 = '' OR concat_ws(' ', s.name, s.address, b.name, d.name)
-                          ILIKE $2 ESCAPE E'\\\\')
-        AND ($3 = '' OR d.name ILIKE $3)
-        AND ($4 = '' OR s.school_type ILIKE $4)
-      ORDER BY s.name, s.id
-      LIMIT 100`,
-    [
-      q.trim(),
-      `%${escapeLike(q.trim())}%`,
-      district.trim(),
-      type.trim() ? `%${escapeLike(type.trim())}%` : "",
-    ],
+       WHERE s.school_type ILIKE 'Government%'
+         AND ($1 = '' OR lower(d.state_name) = lower($1))
+        AND ($2 = '' OR lower(d.name) = lower($2))
+      ORDER BY d.state_name, d.name, s.city`,
+    [state.trim(), district.trim()],
   );
   return result.rows;
 }
 
 export async function getSchool(id) {
   const schoolResult = await pool.query(
-    `SELECT s.id, s.name, s.address, s.school_type, s.udise_code,
+    `SELECT s.id, s.name, s.address, s.city, s.school_type, s.udise_code,
+            s.verification_status,
             d.name AS district_name, d.state_name, b.name AS block_name,
             CASE WHEN s.location IS NULL THEN NULL
                  ELSE ST_X(s.location::geometry) END AS longitude,

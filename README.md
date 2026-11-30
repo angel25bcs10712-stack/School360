@@ -1,8 +1,8 @@
 # School360 Voice
 
 **Speak. Discover. Report. Improve.** A Hindi-first civic-tech prototype for
-finding government-school information and reporting infrastructure problems in
-Kanpur, Uttar Pradesh.
+finding government-school information by state, district, city, or school name,
+and reporting infrastructure problems.
 
 ## Why this exists
 
@@ -19,8 +19,12 @@ Voice makes voice the primary interaction and keeps a text fallback available.
   report descriptions remain in their original language.
 - Deterministic Hindi/English intents for school search, infrastructure questions,
   issue reporting, report tracking, and help; no LLM key or network AI is required.
-- School search and school facility details from PostgreSQL, including explicit
-  verification states.
+- Location-dependent state, district, and city filters; school-name search;
+  paginated school results; and school facility details from PostgreSQL, with
+  verification states shown explicitly.
+- Hindi and English voice searches use the existing deterministic intent rules,
+  extract the spoken location, and search the same database API as the filters.
+  Speech and intent recognition do not use an LLM or require an API key.
 - Conversational report intake, input validation, duplicate detection, transactional
   database persistence, report IDs displayed after submission, and status history.
 - Report IDs are shown in the assistant chat and saved under **My reports** in the
@@ -63,7 +67,8 @@ database volume. `docker compose down -v` deletes the local demo database volume
 
 You need Node.js 20+ and a PostgreSQL/PostGIS database. For a **new, disposable
 database**, apply `V1__init.sql`, `V1__reference_data.sql`,
-`V2__voice_reports.sql`, then optionally `V2__demo_data.sql`, in that order.
+`V2__voice_reports.sql`, `V3__location_search.sql`, then optionally
+`V2__demo_data.sql`, in that order.
 Do not apply the initial migration to a database that already contains these
 tables; use only the forward migration there and inspect the target first. Do not
 add demo records to a database containing real operational data.
@@ -88,7 +93,10 @@ source control.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/health` | Database-backed health check |
-| GET | `/api/schools?q=&district=&type=` | Search schools |
+| GET | `/api/schools?q=&state=&district=&city=&type=&page=1&pageSize=20` | Filter and paginate school records; returns `schools` and `pagination` |
+| GET | `/api/locations/states` | List states represented by school records |
+| GET | `/api/locations/districts?state=` | List districts, optionally filtered by state |
+| GET | `/api/locations/cities?state=&district=` | List known cities, optionally filtered by state and district |
 | GET | `/api/schools/:id` | School and infrastructure records |
 | POST | `/api/reports` | Create a report; returns its database ID |
 | GET | `/api/reports?schoolId=&category=&status=` | Filter reports |
@@ -98,14 +106,33 @@ source control.
 
 Status changes require `x-admin-password` to match `ADMIN_PASSWORD`.
 
+Location filters are exact case-insensitive matches; `q` searches school name,
+address, block, district, state, and city. Page sizes are limited to 1–100.
+Existing `q`, `district`, and `type` parameters remain supported.
+
 ## Data limitations and verification
 
-The V2 Docker initializer adds one **DEMO DATA** Kanpur school with a synthetic,
-demo-only UDISE placeholder, no coordinates, and infrastructure
+The Docker initializer adds one **DEMO DATA** Kanpur-district school with a
+synthetic, demo-only UDISE placeholder, no coordinates, and infrastructure
 conditions marked `UNKNOWN`. It is not a real school. The facility reference
 catalog is taxonomy only; it does not assert a school's condition. No real-world
 school infrastructure facts or coordinates are fabricated. Real deployments
 should import an authoritative school directory and dated, attributable inspections.
+The demo record has no city assigned; city filters populate only from records
+that have a city value. School verification defaults to `UNKNOWN`, and the demo
+school is explicitly `UNVERIFIED`.
+
+On an existing PostgreSQL database initialized before V3, apply the new
+forward-only migration once. For an existing Docker volume, run:
+
+```powershell
+Get-Content -Raw .\database\migrations\V3__location_search.sql |
+  docker compose exec -T db psql -U school360 -d school360 -v ON_ERROR_STOP=1
+```
+
+The migration preserves existing schools and adds nullable city and explicit
+school verification status plus location/name search indexes. A fresh Docker
+database applies it automatically before demo seeding.
 
 Issue verification is `UNVERIFIED` until a real verification workflow is completed.
 The demo has no real authentication, identity verification, notification delivery,
@@ -138,8 +165,9 @@ node --check backend/src/school-service.js
 docker compose config
 ```
 
-For the full database-backed workflow, start Docker and run Compose; then exercise
-school search, report submission, `/api/reports/:id`, dashboard counts, and admin
+For the full database-backed workflow, start Docker and run Compose; then test
+state/district/city/name combinations, no-result searches, Hindi and English voice
+search, school details, report submission and lookup, dashboard counts, and admin
 status updates. The build plan records environment-dependent test limitations.
 
 ## Demo credentials

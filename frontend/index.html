@@ -15,7 +15,7 @@
     <header class="topbar">
       <a class="brand" href="#home" aria-label="School360 Voice होम">
         <span class="brand-mark" aria-hidden="true">360</span>
-        <span><strong>School360</strong><small>VOICE · KANPUR</small></span>
+        <span><strong>School360</strong><small>VOICE · LOCATION SEARCH</small></span>
       </a>
       <nav aria-label="मुख्य नेविगेशन">
         <a href="#assistant">आवाज़ सहायक</a>
@@ -24,7 +24,7 @@
         <a href="#admin">प्रशासन</a>
       </nav>
       <button id="language-toggle" class="language-toggle" type="button" aria-label="Switch to English">English</button>
-      <span class="pilot-badge"><span></span> कानपुर पायलट</span>
+      <span class="pilot-badge"><span></span> सरकारी स्कूल खोज</span>
     </header>
 
     <main id="main">
@@ -46,7 +46,7 @@
         <div><strong>हिंदी पहले</strong><span>बोलें या लिखें</span></div>
         <div><strong>साफ़ जानकारी</strong><span>अनजान डेटा को अनजान ही दिखाएँ</span></div>
         <div><strong>वास्तविक रिपोर्ट</strong><span>डेटाबेस में दर्ज होने पर ही पुष्टि</span></div>
-        <div><strong>कानपुर, उत्तर प्रदेश</strong><span>स्थानीय पायलट</span></div>
+        <div><strong>स्थान-आधारित खोज</strong><span>उपलब्ध स्कूल रिकॉर्ड</span></div>
       </section>
 
       <section class="section assistant-section" id="assistant">
@@ -61,7 +61,7 @@
             <span class="assistant-online"><i></i> तैयार</span>
           </div>
           <div class="conversation" id="conversation" role="log" aria-live="polite" aria-label="बातचीत">
-            <div class="message assistant-message"><span class="message-avatar">S</span><p>नमस्ते! आप मुझसे हिंदी में बात कर सकते हैं। उदाहरण: “कानपुर के स्कूल खोजें” या “पानी की टंकी खराब है।”</p></div>
+            <div class="message assistant-message"><span class="message-avatar">S</span><p>नमस्ते! आप मुझसे हिंदी या अंग्रेज़ी में बात कर सकते हैं। उदाहरण: “मुझे उत्तर प्रदेश के सरकारी स्कूल दिखाओ” या “Find schools in Bengaluru.”</p></div>
           </div>
           <div class="voice-controls">
             <button type="button" class="mic-button" id="mic-button" aria-label="बोलने के लिए शुरू करें"><span class="mic-icon" aria-hidden="true">🎙</span><span id="mic-label">बोलने के लिए दबाएँ</span></button>
@@ -77,14 +77,20 @@
       </section>
 
       <section class="section" id="schools">
-        <div class="section-heading"><div><p class="eyebrow">अपने इलाके में</p><h2>स्कूल खोजें</h2><p class="section-subtitle">स्कूल का नाम, ब्लॉक या ज़िला लिखें। केवल उपलब्ध रिकॉर्ड दिखेंगे।</p></div><span class="section-icon" aria-hidden="true">⌕</span></div>
-        <form id="school-search-form" class="search-panel">
-          <label><span>स्कूल या जगह</span><input id="school-query" name="q" placeholder="जैसे: कानपुर, शिवराजपुर…"></label>
-          <label><span>ज़िला</span><select id="district-filter" name="district"><option value="">सभी ज़िले</option><option value="Kanpur Nagar">Kanpur Nagar</option><option value="Kanpur Dehat">Kanpur Dehat</option></select></label>
-          <label><span>स्कूल का प्रकार</span><select id="type-filter" name="type"><option value="">सभी प्रकार</option><option value="Government">Government</option><option value="Primary">Primary</option><option value="Upper Primary">Upper Primary</option><option value="Secondary">Secondary</option></select></label>
-          <button type="submit" class="button button-primary">स्कूल खोजें <span aria-hidden="true">⌕</span></button>
+        <div class="section-heading"><div><p class="eyebrow">अपने इलाके में</p><h2>स्कूल खोजें</h2><p class="section-subtitle">राज्य, ज़िला, शहर या स्कूल के नाम से उपलब्ध सरकारी स्कूल रिकॉर्ड खोजें।</p></div><span class="section-icon" aria-hidden="true">⌕</span></div>
+        <form id="school-search-form" class="search-panel" aria-busy="false">
+          <label><span>स्कूल का नाम</span><input id="school-query" name="q" maxlength="150" placeholder="स्कूल का नाम लिखें…"></label>
+          <label><span>राज्य</span><select id="state-filter" name="state"><option value="">सभी राज्य</option></select></label>
+          <label><span>ज़िला</span><select id="district-filter" name="district" disabled><option value="">पहले राज्य चुनें</option></select></label>
+          <label><span>शहर / गाँव</span><select id="city-filter" name="city" disabled><option value="">पहले ज़िला चुनें</option></select></label>
+          <label><span>स्कूल का प्रकार</span><select id="type-filter" name="type"><option value="">सभी प्रकार</option><option value="Government">सरकारी</option><option value="Primary">प्राथमिक</option><option value="Upper Primary">उच्च प्राथमिक</option><option value="Secondary">माध्यमिक</option></select></label>
+          <div class="search-actions">
+            <button type="submit" class="button button-primary">स्कूल खोजें <span aria-hidden="true">⌕</span></button>
+            <button id="clear-school-filters" type="button" class="button button-outline">फ़िल्टर हटाएँ</button>
+          </div>
         </form>
-        <div id="school-results" class="school-grid" aria-live="polite"><p class="empty-state">स्कूल देखने के लिए खोजें। इस डेमो में केवल स्पष्ट रूप से चिह्नित डेमो रिकॉर्ड शामिल हैं।</p></div>
+        <div id="school-results" class="school-grid" aria-live="polite" aria-busy="false"><p class="empty-state">स्कूल देखने के लिए खोजें। केवल उपलब्ध रिकॉर्ड दिखेंगे।</p></div>
+        <nav id="school-pagination" class="school-pagination" aria-label="स्कूल खोज पेज" hidden></nav>
         <div id="school-detail" class="detail-panel" hidden></div>
       </section>
 
@@ -116,6 +122,6 @@
 
       <section class="closing-cta"><p class="eyebrow">Speak. Discover. Report. Improve.</p><h2>अच्छे स्कूल, मजबूत समुदाय से बनते हैं।</h2><a href="#assistant" class="button button-light">अपनी बात कहें <span aria-hidden="true">↑</span></a></section>
     </main>
-    <footer><a class="brand footer-brand" href="#home"><span class="brand-mark" aria-hidden="true">360</span><span><strong>School360 Voice</strong><small>Speak. Discover. Report. Improve.</small></span></a><p>कानपुर, उत्तर प्रदेश · यह एक प्रोटोटाइप है। डेमो डेटा को स्पष्ट रूप से चिह्नित किया गया है।</p><a href="/api/health" target="_blank" rel="noreferrer">सेवा स्थिति</a></footer>
+    <footer><a class="brand footer-brand" href="#home"><span class="brand-mark" aria-hidden="true">360</span><span><strong>School360 Voice</strong><small>Speak. Discover. Report. Improve.</small></span></a><p>उपलब्ध स्कूल रिकॉर्ड · यह एक प्रोटोटाइप है। डेमो डेटा को स्पष्ट रूप से चिह्नित किया गया है।</p><a href="/api/health" target="_blank" rel="noreferrer">सेवा स्थिति</a></footer>
   </body>
 </html>

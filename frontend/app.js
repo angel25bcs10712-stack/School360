@@ -1,4 +1,8 @@
-import { classifyCategory, classifyIntent } from "./intent-service.mjs";
+import {
+  classifyCategory,
+  classifyIntent,
+  extractSchoolSearchQuery,
+} from "./intent-service.mjs";
 import { applyStaticTranslations } from "./i18n.mjs";
 import { VoiceService } from "./voice-service.js";
 
@@ -56,6 +60,9 @@ const state = {
   reportDraft: null,
   awaitingReportId: false,
   schools: [],
+  pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
+  searchFilters: {},
+  searchRequestId: 0,
 };
 
 function label(group, key) {
@@ -185,43 +192,98 @@ function dateLabel(dateValue) {
 function schoolCard(school) {
   const isDemo = school.name.startsWith("DEMO DATA");
   const address = school.address ?? text("पता उपलब्ध नहीं", "Address not available");
+  const place = [
+    school.city && locationLabel(school.city),
+    school.block_name && `${text("ब्लॉक", "Block")}: ${school.block_name}`,
+    locationLabel(school.district_name),
+    locationLabel(school.state_name),
+  ].filter(Boolean).join(", ");
+  const infrastructure = school.infrastructure?.length
+    ? school.infrastructure.map((item) =>
+      `${label("facility", item.name)}: ${conditionDescription(item.condition_status, item.verification_status)}`,
+    ).join(" · ")
+    : text("अभी कोई सत्यापित सुविधा जानकारी उपलब्ध नहीं", "No verified infrastructure information available");
+  const verification = {
+    VERIFIED: text("सत्यापित", "Verified"),
+    UNVERIFIED: text("असत्यापित", "Unverified"),
+    UNKNOWN: text("सत्यापन की जानकारी नहीं", "Verification unknown"),
+  }[school.verification_status] ?? text("सत्यापन की जानकारी नहीं", "Verification unknown");
   return `<article class="school-card">
     <h3>${escapeHtml(school.name)}</h3>
-    <p>${escapeHtml(school.block_name)}, ${escapeHtml(locationLabel(school.district_name))}</p>
+    <p>${escapeHtml(place)}</p>
     <p>${escapeHtml(address)}</p>
+    <p><strong>${text("सुविधाएँ", "Infrastructure")}:</strong> ${escapeHtml(infrastructure)}</p>
     <div class="school-meta"><span class="tag">${escapeHtml(schoolTypeLabel(school.school_type))}</span>
       ${isDemo ? `<span class="tag demo">${text("केवल डेमो डेटा", "Demo data only")}</span>` : ""}
+      <span class="tag">${text("सत्यापन", "Verification")}: ${escapeHtml(verification)}</span>
       ${school.has_location ? `<span class="tag">${text("स्थान उपलब्ध", "Location available")}</span>` : ""}
     </div>
     <button type="button" data-school-id="${escapeHtml(school.id)}">${text("स्कूल की जानकारी देखें →", "View school details →")}</button>
   </article>`;
 }
 
-function showSchoolResults(schools, emptyText = text("इस खोज से कोई स्कूल नहीं मिला।", "No schools matched your search.")) {
+function showSchoolResults(
+  schools,
+  pagination = state.pagination,
+  emptyText = text(
+    "इस जगह के लिए अभी कोई सरकारी स्कूल नहीं मिला। दूसरी जगह आज़माएँ।",
+    "No government schools found for this location yet. Try another location.",
+  ),
+) {
   state.schools = schools;
+  state.pagination = pagination;
   const container = $("#school-results");
   if (!schools.length) {
     container.innerHTML = `<p class="empty-state">${escapeHtml(emptyText)}</p>`;
-    return;
+  } else {
+    container.innerHTML = schools.map(schoolCard).join("");
   }
-  container.innerHTML = schools.map(schoolCard).join("");
+  const paginationContainer = $("#school-pagination");
+  paginationContainer.hidden = pagination.totalPages < 2;
+  if (pagination.totalPages > 1) {
+    paginationContainer.innerHTML = `<span>${text("कुल", "Total")} ${escapeHtml(pagination.total)} ${text("स्कूल", "schools")} · ${text("पृष्ठ", "Page")} ${escapeHtml(pagination.page)} ${text("में से", "of")} ${escapeHtml(pagination.totalPages)}</span>
+      <div><button type="button" data-page="${pagination.page - 1}" ${pagination.page <= 1 ? "disabled" : ""}>${text("पिछला", "Previous")}</button>
+      <button type="button" data-page="${pagination.page + 1}" ${pagination.page >= pagination.totalPages ? "disabled" : ""}>${text("अगला", "Next")}</button></div>`;
+  } else {
+    paginationContainer.replaceChildren();
+  }
 }
 
-async function searchSchoolList({ q = "", district = "", type = "" } = {}) {
+async function searchSchoolList({
+  q = "",
+  state: stateName = "",
+  district = "",
+  city = "",
+  type = "",
+  page = 1,
+} = {}) {
+  const filters = { q, state: stateName, district, city, type };
+  state.searchFilters = filters;
+  const requestId = ++state.searchRequestId;
   const params = new URLSearchParams();
-  if (q) {
-    const hindiDistrict = q.includes("कानपुर देहात")
-      ? "Kanpur Dehat"
-      : q.includes("कानपुर")
-        ? "Kanpur Nagar"
-        : q;
-    params.set("q", hindiDistrict);
+  for (const [key, value] of Object.entries({ ...filters, page, pageSize: 20 })) {
+    if (value) params.set(key, String(value));
   }
-  if (district) params.set("district", district);
-  if (type) params.set("type", type);
-  const result = await request(`/api/schools?${params}`);
-  showSchoolResults(result.schools);
-  return result.schools;
+  const form = $("#school-search-form");
+  const searchButton = form.querySelector('button[type="submit"]');
+  const previousButtonContent = searchButton.innerHTML;
+  searchButton.disabled = true;
+  searchButton.textContent = text("खोज रहे हैं…", "Searching…");
+  form.setAttribute("aria-busy", "true");
+  $("#school-results").setAttribute("aria-busy", "true");
+  $("#school-results").innerHTML = `<p class="empty-state">${text("स्कूल खोजे जा रहे हैं…", "Searching schools…")}</p>`;
+  try {
+    const result = await request(`/api/schools?${params}`);
+    if (requestId === state.searchRequestId) showSchoolResults(result.schools, result.pagination);
+    return result;
+  } finally {
+    if (requestId === state.searchRequestId) {
+      searchButton.disabled = false;
+      searchButton.innerHTML = previousButtonContent;
+      form.setAttribute("aria-busy", "false");
+      $("#school-results").setAttribute("aria-busy", "false");
+    }
+  }
 }
 
 function conditionDescription(condition, verification) {
@@ -248,10 +310,17 @@ async function loadSchoolDetail(id) {
 function renderSchoolDetail(school) {
   const detail = $("#school-detail");
   const address = [school.block_name, locationLabel(school.district_name), locationLabel(school.state_name)]
-    .filter(Boolean).join(", ");
+    .filter(Boolean);
+  if (school.city) address.unshift(locationLabel(school.city));
+  const schoolAddress = address.join(", ");
+  const verification = {
+    VERIFIED: text("सत्यापित", "Verified"),
+    UNVERIFIED: text("असत्यापित", "Unverified"),
+    UNKNOWN: text("सत्यापन की जानकारी नहीं", "Verification unknown"),
+  }[school.verification_status] ?? text("सत्यापन की जानकारी नहीं", "Verification unknown");
   detail.innerHTML = `<div class="detail-top"><div><p class="eyebrow">${text("स्कूल की जानकारी", "School details")}</p>
-      <h3>${escapeHtml(school.name)}</h3><p class="section-subtitle">${escapeHtml(address)}</p>
-      <p class="section-subtitle">${escapeHtml(schoolTypeLabel(school.school_type))} · ${school.longitude == null ? text("मानचित्र स्थान उपलब्ध नहीं", "Map location unavailable") : text("मानचित्र स्थान उपलब्ध", "Map location available")}</p>
+      <h3>${escapeHtml(school.name)}</h3><p class="section-subtitle">${escapeHtml(schoolAddress)}</p>
+      <p class="section-subtitle">${escapeHtml(schoolTypeLabel(school.school_type))} · ${text("सत्यापन", "Verification")}: ${escapeHtml(verification)} · ${school.longitude == null ? text("मानचित्र स्थान उपलब्ध नहीं", "Map location unavailable") : text("मानचित्र स्थान उपलब्ध", "Map location available")}</p>
       ${school.name.startsWith("DEMO DATA") ? `<span class="tag demo">${text("केवल डेमो डेटा — वास्तविक स्कूल नहीं", "Demo data only — not a real school")}</span>` : ""}
     </div><button id="close-school-detail" class="button button-outline" type="button">${text("बंद करें", "Close")}</button></div>
     <div class="facility-grid">${school.facilities.map((facility) => `<div class="facility-item">
@@ -415,7 +484,7 @@ async function processMessage(rawText) {
 
   if (state.reportDraft?.awaiting === "school") {
     try {
-      const matches = await searchSchoolList({ q: text });
+      const { schools: matches } = await searchSchoolList({ q: text });
       if (matches.length === 1) {
         state.reportDraft.school = await request(`/api/schools/${matches[0].id}`).then((result) => result.school);
         state.selectedSchool = state.reportDraft.school;
@@ -485,22 +554,21 @@ async function processMessage(rawText) {
     return;
   }
   if (intent === "SEARCH_SCHOOL") {
-    const query = text.includes("कानपुर देहात")
-      ? "Kanpur Dehat"
-      : text.includes("कानपुर")
-        ? "Kanpur Nagar"
-        : /स्कूल|विद्यालय|school/i.test(text)
-      ? text.replace(/मुझे|कृपया|जानकारी|चाहिए|खोजें|खोज|के|का|की|स्कूल|विद्यालय|school|find|search|information/gi, " ").trim()
-      : text;
+    const query = extractSchoolSearchQuery(text);
     try {
-      const matches = await searchSchoolList({ q: query });
+      $("#school-query").value = query;
+      $("#state-filter").value = "";
+      $("#type-filter").value = "";
+      await loadDistrictOptions("");
+      await loadCityOptions("", "");
+      const { pagination } = await searchSchoolList({ q: query });
       sayLocalized(
-        matches.length
-          ? `${matches.length} स्कूल रिकॉर्ड मिले। सूची देखकर कोई स्कूल चुनें।`
-          : "इस खोज में स्कूल नहीं मिला। ज़िला या स्कूल का नाम बदलकर कोशिश करें।",
-        matches.length
-          ? `${matches.length} school record(s) found. Choose a school from the list.`
-          : "No school matched. Try another district or school name.",
+        pagination.total
+          ? `${pagination.total} स्कूल रिकॉर्ड मिले। सूची देखकर कोई स्कूल चुनें।`
+          : "इस जगह के लिए अभी कोई सरकारी स्कूल नहीं मिला। दूसरी जगह आज़माएँ।",
+        pagination.total
+          ? `${pagination.total} school record(s) found. Choose a school from the list.`
+          : "No government schools found for this location yet. Try another location.",
       );
       $("#schools").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
@@ -563,20 +631,62 @@ function populateFilters() {
     + statusOptions.map((status) => `<option value="${status}">${label("status", status)}</option>`).join("");
 }
 
-function populateSchoolFilters() {
-  const districtFilter = $("#district-filter");
-  const selectedDistrict = districtFilter.value;
-  const districts = Array.from(districtFilter.options).slice(1).map((option) => option.value);
-  districtFilter.innerHTML = `<option value="">${text("सभी ज़िले", "All districts")}</option>`
-    + districts.map((district) => `<option value="${escapeHtml(district)}">${escapeHtml(locationLabel(district))}</option>`).join("");
-  districtFilter.value = selectedDistrict;
-
+function populateSchoolTypeFilter() {
   const typeFilter = $("#type-filter");
   const selectedType = typeFilter.value;
-  const types = Array.from(typeFilter.options).slice(1).map((option) => option.value);
+  const types = ["Government", "Government Primary", "Primary", "Upper Primary", "Secondary"];
   typeFilter.innerHTML = `<option value="">${text("सभी प्रकार", "All types")}</option>`
     + types.map((type) => `<option value="${escapeHtml(type)}">${escapeHtml(schoolTypeLabel(type))}</option>`).join("");
   typeFilter.value = selectedType;
+}
+
+async function loadDistrictOptions(stateName, selected = "") {
+  const districtFilter = $("#district-filter");
+  const cityFilter = $("#city-filter");
+  districtFilter.innerHTML = `<option value="">${text("सभी ज़िले", "All districts")}</option>`;
+  cityFilter.innerHTML = `<option value="">${text("पहले ज़िला चुनें", "Select a district first")}</option>`;
+  districtFilter.disabled = !stateName;
+  cityFilter.disabled = true;
+  if (!stateName) return;
+  const params = new URLSearchParams({ state: stateName });
+  const { districts } = await request(`/api/locations/districts?${params}`);
+  if ($("#state-filter").value !== stateName) return;
+  districtFilter.innerHTML = `<option value="">${text("सभी ज़िले", "All districts")}</option>`
+    + districts.map((district) => `<option value="${escapeHtml(district)}">${escapeHtml(locationLabel(district))}</option>`).join("");
+  if (districts.includes(selected)) districtFilter.value = selected;
+}
+
+async function loadCityOptions(stateName, district, selected = "") {
+  const cityFilter = $("#city-filter");
+  const districtFilter = $("#district-filter");
+  cityFilter.innerHTML = `<option value="">${text("सभी शहर / गाँव", "All cities / villages")}</option>`;
+  cityFilter.disabled = !district;
+  if (!district) return;
+  const params = new URLSearchParams({ state: stateName, district });
+  const { cities } = await request(`/api/locations/cities?${params}`);
+  if ($("#state-filter").value !== stateName || districtFilter.value !== district) return;
+  cityFilter.innerHTML = `<option value="">${text("सभी शहर / गाँव", "All cities / villages")}</option>`
+    + cities.map((city) => `<option value="${escapeHtml(city)}">${escapeHtml(locationLabel(city))}</option>`).join("");
+  if (cities.includes(selected)) cityFilter.value = selected;
+}
+
+async function populateSchoolFilters() {
+  const stateFilter = $("#state-filter");
+  const selectedState = stateFilter.value;
+  const selectedDistrict = $("#district-filter").value;
+  const selectedCity = $("#city-filter").value;
+  const { states } = await request("/api/locations/states");
+  stateFilter.innerHTML = `<option value="">${text("सभी राज्य", "All states")}</option>`
+    + states.map((stateName) => `<option value="${escapeHtml(stateName)}">${escapeHtml(locationLabel(stateName))}</option>`).join("");
+  if (states.includes(selectedState)) {
+    stateFilter.value = selectedState;
+    await loadDistrictOptions(selectedState, selectedDistrict);
+    if ($("#district-filter").value) await loadCityOptions(selectedState, selectedDistrict, selectedCity);
+  } else {
+    await loadDistrictOptions("");
+    await loadCityOptions("", "");
+  }
+  populateSchoolTypeFilter();
 }
 
 function renderAdminReports(reports) {
@@ -665,7 +775,7 @@ function setLanguage(nextLanguage) {
   toggle.textContent = language === "hi" ? "English" : "हिंदी";
   toggle.setAttribute("aria-label", text("Switch to English", "भाषा हिंदी में बदलें"));
   voice.setLanguage(language);
-  populateSchoolFilters();
+  populateSchoolFilters().catch(showError);
   populateFilters();
   showSchoolResults(state.schools);
   if (state.selectedSchool && !$("#school-detail").hidden) {
@@ -692,16 +802,49 @@ $("#school-search-form").addEventListener("submit", async (event) => {
   try {
     await searchSchoolList({
       q: $("#school-query").value,
+      state: $("#state-filter").value,
       district: $("#district-filter").value,
+      city: $("#city-filter").value,
       type: $("#type-filter").value,
     });
   } catch (error) {
     showError(error);
-    showSchoolResults([], text(
+    showSchoolResults([], { page: 1, pageSize: 20, total: 0, totalPages: 0 }, text(
       `स्कूल खोजा नहीं जा सका: ${error.message}`,
       `School search failed: ${error.message}`,
     ));
   }
+});
+$("#state-filter").addEventListener("change", async (event) => {
+  try {
+    await loadDistrictOptions(event.target.value);
+  } catch (error) {
+    showError(error);
+  }
+});
+$("#district-filter").addEventListener("change", async () => {
+  try {
+    await loadCityOptions($("#state-filter").value, $("#district-filter").value);
+  } catch (error) {
+    showError(error);
+  }
+});
+$("#clear-school-filters").addEventListener("click", async () => {
+  try {
+    $("#school-query").value = "";
+    $("#state-filter").value = "";
+    $("#type-filter").value = "";
+    await loadDistrictOptions("");
+    await loadCityOptions("", "");
+    await searchSchoolList();
+  } catch (error) {
+    showError(error);
+  }
+});
+$("#school-pagination").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-page]");
+  if (!button || button.disabled) return;
+  searchSchoolList({ ...state.searchFilters, page: Number(button.dataset.page) }).catch(showError);
 });
 $("#school-results").addEventListener("click", async (event) => {
   const button = event.target.closest("[data-school-id]");
@@ -738,10 +881,10 @@ applyStaticTranslations(language);
 $("#language-toggle").textContent = language === "hi" ? "English" : "हिंदी";
 $("#language-toggle").setAttribute("aria-label", text("Switch to English", "भाषा हिंदी में बदलें"));
 voice.setLanguage(language);
-populateSchoolFilters();
+populateSchoolFilters().catch(showError);
 populateFilters();
 searchSchoolList().catch((error) => {
-  showSchoolResults([], text(
+  showSchoolResults([], { page: 1, pageSize: 20, total: 0, totalPages: 0 }, text(
     `स्कूल खोज सेवा उपलब्ध नहीं: ${error.message}`,
     `School search is unavailable: ${error.message}`,
   ));
